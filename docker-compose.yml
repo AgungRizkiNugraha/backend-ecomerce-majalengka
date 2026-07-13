@@ -1,0 +1,118 @@
+networks:
+  ecommerce_net:
+    driver: bridge
+
+services:
+
+  # ======================
+  # TRAEFIK API GATEWAY
+  # ======================
+  traefik:
+    image: traefik:v2.11
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--api.insecure=true"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - ecommerce_net
+
+  # ======================
+  # POSTGRESQL
+  # ======================
+  postgres_auth:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: auth_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ecommerce_net
+
+  # ======================
+  # REDIS
+  # ======================
+  redis:
+    image: redis:7
+    networks:
+      - ecommerce_net
+
+  # ======================
+  # AUTH SERVICE
+  # ======================
+  auth-service:
+    build: ./services/auth-service
+    container_name: auth-service
+    env_file:
+      - ./services/auth-service/.env
+    depends_on:
+      postgres_auth:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: on-failure
+    networks:
+      - ecommerce_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.auth.rule=PathPrefix(`/api`)"
+      - "traefik.http.services.auth.loadbalancer.server.port=8081"
+
+  # ======================
+  # PRODUCT SERVICE
+  # ======================
+  product-service:
+    build: ./services/product-service
+    container_name: product-service
+    env_file:
+      - ./services/product-service/.env
+    depends_on:
+      postgres_auth:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: on-failure
+    networks:
+      - ecommerce_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.product.rule=PathPrefix(`/api/products`)"
+      - "traefik.http.services.product.loadbalancer.server.port=8082"
+
+  # ======================
+  # CART SERVICE
+  # ======================
+  cart-service:
+    build: ./services/cart-service
+    container_name: cart-service
+    env_file:
+      - ./services/cart-service/.env
+    depends_on:
+      postgres_auth:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: on-failure
+    networks:
+      - ecommerce_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cart.rule=PathPrefix(`/api/cart`)"
+      - "traefik.http.services.cart.loadbalancer.server.port=8083"
+
+volumes:
+  pgdata:
